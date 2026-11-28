@@ -1,6 +1,7 @@
 package com.example.a4print   // <- আপনার প্রজেক্টের package নাম দিন
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Bitmap
@@ -8,12 +9,14 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.os.Bundle
+import android.provider.MediaStore
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -30,6 +33,8 @@ class MainActivity : Activity() {
 
     private lateinit var web: WebView
     private val reqPick = 2
+    private val reqCam = 3
+    private var camUri: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,7 +47,17 @@ class MainActivity : Activity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
         web.addJavascriptInterface(PrintBridge(), "AndroidPrint")
-        web.webViewClient = WebViewClient()
+        web.webViewClient = object : WebViewClient() {
+            // ফেসবুক/হোয়াটসঅ্যাপের লিংক অ্যাপের ভেতরে না খুলে বাইরে খুলবে
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val u = request.url
+                if (u.scheme == "http" || u.scheme == "https") {
+                    try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (e: Exception) { }
+                    return true
+                }
+                return false
+            }
+        }
         web.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
                 view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams
@@ -72,14 +87,26 @@ class MainActivity : Activity() {
             val cd = data.clipData
             if (cd != null) { for (k in 0 until cd.itemCount) uris.add(cd.getItemAt(k).uri) }
             else data.data?.let { uris.add(it) }
-            Thread {
-                val arr = JSONArray()
-                for (u in uris) { try { loadScaled(u)?.let { arr.put(it) } } catch (e: Throwable) { } }
-                if (arr.length() > 0) {
-                    js("(function(list){var dt=new DataTransfer();list.forEach(function(d,i){var p=d.split(','),m=p[0].split(':')[1].split(';')[0],bin=atob(p[1]),u=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)u[k]=bin.charCodeAt(k);dt.items.add(new File([u],'img'+i+(m==='image/png'?'.png':'.jpg'),{type:m}))});var f=document.getElementById('file');f.files=dt.files;f.dispatchEvent(new Event('change'))})(" + arr.toString() + ")")
-                }
-            }.start()
+            deliver(uris)
+        } else if (requestCode == reqCam) {
+            val u = camUri
+            camUri = null
+            if (u != null) {
+                if (resultCode == RESULT_OK) deliver(arrayListOf(u))
+                else try { contentResolver.delete(u, null, null) } catch (e: Exception) { }
+            }
         }
+    }
+
+    // বাছা/তোলা ছবিগুলো পেজের #file ইনপুটে পাঠায়
+    private fun deliver(uris: List<Uri>) {
+        Thread {
+            val arr = JSONArray()
+            for (u in uris) { try { loadScaled(u)?.let { arr.put(it) } } catch (e: Throwable) { } }
+            if (arr.length() > 0) {
+                js("(function(list){var dt=new DataTransfer();list.forEach(function(d,i){var p=d.split(','),m=p[0].split(':')[1].split(';')[0],bin=atob(p[1]),u=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)u[k]=bin.charCodeAt(k);dt.items.add(new File([u],'img'+i+(m==='image/png'?'.png':'.jpg'),{type:m}))});var f=document.getElementById('file');f.files=dt.files;f.dispatchEvent(new Event('change'))})(" + arr.toString() + ")")
+            }
+        }.start()
     }
 
     // ছবি ছোট করে (সর্বোচ্চ ২০০০px) ঘুরিয়ে ঠিক করে data URL বানায়
@@ -109,7 +136,7 @@ class MainActivity : Activity() {
 
     private fun js(code: String) = runOnUiThread { web.evaluateJavascript(code, null) }
 
-    private fun ippBody(uri: String, data: ByteArray): ByteArray {
+    private fun ippBody(uri: String, data: ByteArray, copies: Int): ByteArray {
         val o = ByteArrayOutputStream()
         fun attr(tag: Int, name: String, value: String) {
             val n = name.toByteArray(); val v = value.toByteArray()
@@ -122,6 +149,10 @@ class MainActivity : Activity() {
         attr(0x45, "printer-uri", uri)
         attr(0x42, "requesting-user-name", "user")
         attr(0x49, "document-format", "image/jpeg")
+        // job attributes: copies
+        val cn = "copies".toByteArray()
+        o.write(2); o.write(0x21); o.write(0); o.write(cn.size); o.write(cn)
+        o.write(0); o.write(4); o.write(0); o.write(0); o.write(0); o.write(copies)
         o.write(3)                                             // end of attributes
         o.write(data)
         return o.toByteArray()
@@ -129,6 +160,54 @@ class MainActivity : Activity() {
 
     inner class PrintBridge {
         // ডিভাইসের নিজের প্রিন্ট স্ক্রিন
+        @JavascriptInterface
+        fun print(size: String, landscape: Boolean) {
+            runOnUiThread {
+                val pm = getSystemService(PRINT_SERVICE) as PrintManager
+                var ms = when (size) {
+                    "A5" -> PrintAttributes.MediaSize.ISO_A5
+                    "A3" -> PrintAttributes.MediaSize.ISO_A3
+                    "LT" -> PrintAttributes.MediaSize.NA_LETTER
+                    else -> PrintAttributes.MediaSize.ISO_A4
+                }
+                if (landscape) ms = ms.asLandscape()
+                val attrs = PrintAttributes.Builder().setMediaSize(ms)
+                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS).build()
+                pm.print("A4 Page", web.createPrintDocumentAdapter("A4 Page"), attrs)
+            }
+        }
+
+        // বাইরের লিংক (Facebook, WhatsApp) খোলা
+        @JavascriptInterface
+        fun openUrl(url: String) {
+            runOnUiThread {
+                try {
+                    if (url.startsWith("https://") || url.startsWith("http://"))
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (e: Exception) { }
+            }
+        }
+
+        // ক্যামেরা দিয়ে ছবি তোলা
+        @JavascriptInterface
+        fun camera() {
+            runOnUiThread {
+                try {
+                    val v = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, "a4print_" + System.currentTimeMillis() + ".jpg")
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    }
+                    val u = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)
+                    camUri = u
+                    val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, u)
+                    i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    startActivityForResult(i, reqCam)
+                } catch (e: Exception) {
+                    js("alert('ক্যামেরা চালু করা যায়নি')")
+                }
+            }
+        }
+
         @JavascriptInterface
         fun print() {
             runOnUiThread {
@@ -157,13 +236,13 @@ class MainActivity : Activity() {
 
         // IPP দিয়ে সরাসরি প্রিন্টারে পাঠানো (JPEG)
         @JavascriptInterface
-        fun sendIpp(ip: String, b64: String) {
+        fun sendIpp(ip: String, b64: String, copies: Int) {
             Thread {
                 val data = Base64.decode(b64, Base64.DEFAULT)
                 var ok = false; var msg = "সংযোগ হয়নি"
                 for (path in arrayOf("/ipp/print", "/ipp", "/ipp/printer")) {
                     try {
-                        val body = ippBody("ipp://$ip:631$path", data)
+                        val body = ippBody("ipp://$ip:631$path", data, copies)
                         val c = URL("http://$ip:631$path").openConnection() as HttpURLConnection
                         c.requestMethod = "POST"; c.doOutput = true
                         c.connectTimeout = 5000; c.readTimeout = 25000
