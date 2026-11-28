@@ -14,8 +14,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Add app icon
+        run: |
+          mkdir -p app/src/main/res/mipmap-xxxhdpi
+          cp ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          sed -i 's|<application|<application android:icon="@mipmap/ic_launcher"|' app/src/main/AndroidManifest.xml
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: A4Print-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk 
