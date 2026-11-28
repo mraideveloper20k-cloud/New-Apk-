@@ -3,6 +3,10 @@ package com.example.a4print   // <- আপনার প্রজেক্টে�
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.os.Bundle
 import android.print.PrintAttributes
 import android.print.PrintManager
@@ -13,18 +17,19 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import kotlin.math.max
 
 class MainActivity : Activity() {
 
     private lateinit var web: WebView
-    private var fileCb: ValueCallback<Array<Uri>>? = null
-    private val reqFile = 1
+    private val reqPick = 2
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,23 +47,64 @@ class MainActivity : Activity() {
             override fun onShowFileChooser(
                 view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams
             ): Boolean {
-                fileCb?.onReceiveValue(null)
-                fileCb = callback
-                return try {
-                    startActivityForResult(params.createIntent(), reqFile); true
-                } catch (e: Exception) { fileCb = null; false }
+                callback.onReceiveValue(null)   // WebView-এর নিজের পিকার বাদ, নিচের নিজস্ব পিকার চলবে
+                pickImages()
+                return true
             }
         }
         web.loadUrl("file:///android_asset/index.html")
     }
 
+    private fun pickImages() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        try { startActivityForResult(Intent.createChooser(i, "ছবি বাছুন"), reqPick) } catch (e: Exception) { }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == reqFile) {
-            fileCb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
-            fileCb = null
+        if (requestCode == reqPick && resultCode == RESULT_OK && data != null) {
+            val uris = ArrayList<Uri>()
+            val cd = data.clipData
+            if (cd != null) { for (k in 0 until cd.itemCount) uris.add(cd.getItemAt(k).uri) }
+            else data.data?.let { uris.add(it) }
+            Thread {
+                val arr = JSONArray()
+                for (u in uris) { try { loadScaled(u)?.let { arr.put(it) } } catch (e: Throwable) { } }
+                if (arr.length() > 0) {
+                    js("(function(list){var dt=new DataTransfer();list.forEach(function(d,i){var p=d.split(','),m=p[0].split(':')[1].split(';')[0],bin=atob(p[1]),u=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)u[k]=bin.charCodeAt(k);dt.items.add(new File([u],'img'+i+(m==='image/png'?'.png':'.jpg'),{type:m}))});var f=document.getElementById('file');f.files=dt.files;f.dispatchEvent(new Event('change'))})(" + arr.toString() + ")")
+                }
+            }.start()
         }
+    }
+
+    // ছবি ছোট করে (সর্বোচ্চ ২০০০px) ঘুরিয়ে ঠিক করে data URL বানায়
+    private fun loadScaled(uri: Uri): String? {
+        val cr = contentResolver
+        val bo = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bo) }
+        var s = 1
+        while (max(bo.outWidth, bo.outHeight) / s > 2000) s *= 2
+        val o = BitmapFactory.Options().apply { inSampleSize = s }
+        var bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) } ?: return null
+        val deg = cr.openInputStream(uri)?.use {
+            when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                6 -> 90; 3 -> 180; 8 -> 270; else -> 0
+            }
+        } ?: 0
+        if (deg != 0) {
+            val m = Matrix(); m.postRotate(deg.toFloat())
+            bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        }
+        val png = cr.getType(uri) == "image/png"
+        val out = ByteArrayOutputStream()
+        bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 88, out)
+        val mime = if (png) "image/png" else "image/jpeg"
+        return "data:$mime;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
     private fun js(code: String) = runOnUiThread { web.evaluateJavascript(code, null) }
