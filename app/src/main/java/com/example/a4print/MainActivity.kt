@@ -136,6 +136,102 @@ class MainActivity : Activity() {
         return "data:$mime;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
+    // JPEG থেকে সাধারণ PDF (একটা পেজ)
+    private fun makePdf(jpg: ByteArray, size: String, land: Boolean): ByteArray {
+        val bo = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpg, 0, jpg.size, bo)
+        var pw: Double; var ph: Double
+        when (size) {
+            "A5" -> { pw = 419.53; ph = 595.28 }
+            "A3" -> { pw = 841.89; ph = 1190.55 }
+            "LT" -> { pw = 612.0; ph = 792.0 }
+            else -> { pw = 595.28; ph = 841.89 }
+        }
+        if (land) { val t = pw; pw = ph; ph = t }
+        val o = ByteArrayOutputStream()
+        val offs = ArrayList<Int>()
+        fun w(s: String) = o.write(s.toByteArray(Charsets.ISO_8859_1))
+        w("%PDF-1.4\n")
+        offs.add(o.size()); w("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+        offs.add(o.size()); w("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+        offs.add(o.size()); w("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $pw $ph] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>\nendobj\n")
+        val content = "q $pw 0 0 $ph 0 0 cm /Im0 Do Q"
+        offs.add(o.size()); w("4 0 obj\n<< /Length ${content.length} >>\nstream\n$content\nendstream\nendobj\n")
+        offs.add(o.size()); w("5 0 obj\n<< /Type /XObject /Subtype /Image /Width ${bo.outWidth} /Height ${bo.outHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.size} >>\nstream\n")
+        o.write(jpg); w("\nendstream\nendobj\n")
+        val x = o.size()
+        w("xref\n0 6\n0000000000 65535 f \n")
+        for (f in offs) w(String.format(java.util.Locale.US, "%010d 00000 n \n", f))
+        w("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n$x\n%%EOF\n")
+        return o.toByteArray()
+    }
+
+    // JPEG থেকে PCL5 সাদা-কালো রাস্টার (300 dpi, ডিথারিং সহ)
+    private fun makePcl(jpg: ByteArray, size: String, land: Boolean): ByteArray {
+        val src = BitmapFactory.decodeByteArray(jpg, 0, jpg.size) ?: throw Exception("ছবি পড়া যায়নি")
+        val sw = src.width; val sh = src.height
+        val gray = ByteArray(sw * sh)
+        val line = IntArray(sw)
+        for (y in 0 until sh) {
+            src.getPixels(line, 0, sw, 0, y, sw, 1)
+            for (x in 0 until sw) {
+                val p = line[x]
+                val g = (0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255)).toInt()
+                gray[y * sw + x] = g.toByte()
+            }
+        }
+        src.recycle()
+        var pw: Int; var ph: Int; val code: Int
+        when (size) {
+            "A5" -> { pw = 1748; ph = 2480; code = 25 }
+            "A3" -> { pw = 3508; ph = 4961; code = 27 }
+            "LT" -> { pw = 2550; ph = 3300; code = 2 }
+            else -> { pw = 2480; ph = 3508; code = 26 }
+        }
+        if (land) { val t = pw; pw = ph; ph = t }
+        val rowBytes = (pw + 7) / 8
+        val out = ByteArrayOutputStream()
+        fun esc(s: String) = out.write(("\u001B" + s).toByteArray(Charsets.ISO_8859_1))
+        esc("%-12345X")
+        esc("E")
+        esc("&l" + code + "A")
+        esc("&l" + (if (land) 1 else 0) + "O")
+        esc("&l0E")
+        esc("*p0x0Y")
+        esc("*t300R")
+        esc("*r" + pw + "S")
+        esc("*r" + ph + "T")
+        esc("*r0F")
+        esc("*r1A")
+        esc("*b0M")
+        var err = FloatArray(pw + 2)
+        var next = FloatArray(pw + 2)
+        val row = ByteArray(rowBytes)
+        for (y in 0 until ph) {
+            val sy = (y.toLong() * sh / ph).toInt()
+            java.util.Arrays.fill(row, 0.toByte())
+            java.util.Arrays.fill(next, 0f)
+            for (x in 0 until pw) {
+                val sx = (x.toLong() * sw / pw).toInt()
+                val g = (gray[sy * sw + sx].toInt() and 255) + err[x + 1]
+                val black = g < 128f
+                val e = if (black) g else g - 255f
+                if (black) row[x shr 3] = (row[x shr 3].toInt() or (0x80 shr (x and 7))).toByte()
+                err[x + 2] += e * 7f / 16f
+                next[x] += e * 3f / 16f
+                next[x + 1] += e * 5f / 16f
+                next[x + 2] += e / 16f
+            }
+            esc("*b" + rowBytes + "W")
+            out.write(row)
+            val t = err; err = next; next = t
+        }
+        esc("*rC")
+        esc("E")
+        esc("%-12345X")
+        return out.toByteArray()
+    }
+
     private fun js(code: String) = runOnUiThread { web.evaluateJavascript(code, null) }
 
     private fun ippBody(uri: String, data: ByteArray, copies: Int): ByteArray {
@@ -177,6 +273,39 @@ class MainActivity : Activity() {
                     .setMinMargins(PrintAttributes.Margins.NO_MARGINS).build()
                 pm.print("A4 Page", web.createPrintDocumentAdapter("A4 Page"), attrs)
             }
+        }
+
+        // পোর্ট 9100 (RAW) এ সরাসরি পাঠানো: fmt = pcl | pdf | jpg
+        @JavascriptInterface
+        fun sendRaw(ip: String, b64: String, fmt: String, copies: Int, size: String, landscape: Boolean) {
+            Thread {
+                var ok = false
+                var msg = ""
+                try {
+                    val jpg = Base64.decode(b64, Base64.DEFAULT)
+                    val job: ByteArray = when (fmt) {
+                        "pdf" -> makePdf(jpg, size, landscape)
+                        "pcl" -> makePcl(jpg, size, landscape)
+                        else -> jpg
+                    }
+                    Socket().use { s ->
+                        s.connect(InetSocketAddress(ip, 9100), 5000)
+                        val o = s.getOutputStream()
+                        for (c in 0 until copies) o.write(job)
+                        o.flush()
+                        try { s.shutdownOutput() } catch (e: Exception) { }
+                        Thread.sleep(600)
+                    }
+                    ok = true
+                } catch (e: java.net.ConnectException) {
+                    msg = "পোর্ট 9100 বন্ধ আছে। প্রিন্টারের RAW প্রিন্ট চালু আছে কি না দেখুন"
+                } catch (e: java.net.SocketTimeoutException) {
+                    msg = "প্রিন্টারে সংযোগ হয়নি (সময় শেষ)"
+                } catch (e: Exception) {
+                    msg = e.message ?: "পাঠানো যায়নি"
+                }
+                js("window.onIpp($ok,${JSONObject.quote(msg)})")
+            }.start()
         }
 
         // পেজের ছবি অন্য অ্যাপে (যেমন Canon PRINT Business) পাঠানো বা গ্যালারিতে সেভ
