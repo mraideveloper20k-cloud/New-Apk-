@@ -12,6 +12,7 @@ import android.media.ExifInterface
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.util.Base64
@@ -338,7 +339,11 @@ class MainActivity : Activity() {
                         for (m in 1 until uris.size) cd.addItem(ClipData.Item(uris[m]))
                         i.clipData = cd
                         try {
-                            if (pkg.isNotEmpty()) { i.setPackage(pkg); startActivity(i) }
+                            if (pkg.isNotEmpty()) {
+                                if (pkg == "jp.co.canon.oip.android.opal")
+                                    getSharedPreferences("a4", MODE_PRIVATE).edit().putLong("arm", System.currentTimeMillis() + 25000L).apply()
+                                i.setPackage(pkg); startActivity(i)
+                            }
                             else startActivity(Intent.createChooser(i, "প্রিন্ট বা শেয়ার করুন"))
                         } catch (e: Exception) {
                             i.setPackage(null)
@@ -349,6 +354,27 @@ class MainActivity : Activity() {
                     js("alert('পাঠানো যায়নি')")
                 }
             }.start()
+        }
+
+        // অটো-প্রিন্ট (Accessibility) সার্ভিস চালু আছে কি না
+        @JavascriptInterface
+        fun autoState(): Boolean {
+            val s = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+            return s.contains(packageName + "/")
+        }
+
+        @JavascriptInterface
+        fun openAccessibility() {
+            runOnUiThread { try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) { } }
+        }
+
+        @JavascriptInterface
+        fun openAppInfo() {
+            runOnUiThread {
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
+                } catch (e: Exception) { }
+            }
         }
 
         // বাইরের লিংক (Facebook, WhatsApp) খোলা
