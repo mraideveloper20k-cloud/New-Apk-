@@ -1,6 +1,7 @@
 package com.example.a4print   // <- আপনার প্রজেক্টের package নাম দিন
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -8,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.print.PrintAttributes
@@ -177,6 +179,49 @@ class MainActivity : Activity() {
             }
         }
 
+        // পেজের ছবি অন্য অ্যাপে (যেমন Canon PRINT Business) পাঠানো বা গ্যালারিতে সেভ
+        @JavascriptInterface
+        fun shareImages(json: String, pkg: String) {
+            Thread {
+                try {
+                    val arr = JSONArray(json)
+                    val uris = ArrayList<Uri>()
+                    val stamp = System.currentTimeMillis()
+                    for (n in 0 until arr.length()) {
+                        val bytes = Base64.decode(arr.getString(n), Base64.DEFAULT)
+                        val v = ContentValues().apply {
+                            put(MediaStore.Images.Media.DISPLAY_NAME, "a4print_" + stamp + "_" + (n + 1) + ".jpg")
+                            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/A4Print")
+                        }
+                        val u = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: continue
+                        contentResolver.openOutputStream(u)?.use { it.write(bytes) }
+                        uris.add(u)
+                    }
+                    if (uris.isEmpty()) { js("alert('ছবি সেভ করা যায়নি')"); return@Thread }
+                    if (pkg == "save") { js("alert('গ্যালারিতে (Pictures/A4Print) সেভ হয়েছে')"); return@Thread }
+                    runOnUiThread {
+                        val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+                                else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        i.type = "image/jpeg"
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        val cd = ClipData.newUri(contentResolver, "a4print", uris[0])
+                        for (m in 1 until uris.size) cd.addItem(ClipData.Item(uris[m]))
+                        i.clipData = cd
+                        try {
+                            if (pkg.isNotEmpty()) { i.setPackage(pkg); startActivity(i) }
+                            else startActivity(Intent.createChooser(i, "প্রিন্ট বা শেয়ার করুন"))
+                        } catch (e: Exception) {
+                            i.setPackage(null)
+                            try { startActivity(Intent.createChooser(i, "অ্যাপ বাছুন")) } catch (e2: Exception) { }
+                        }
+                    }
+                } catch (e: Exception) {
+                    js("alert('পাঠানো যায়নি')")
+                }
+            }.start()
+        }
+
         // বাইরের লিংক (Facebook, WhatsApp) খোলা
         @JavascriptInterface
         fun openUrl(url: String) {
@@ -219,41 +264,51 @@ class MainActivity : Activity() {
             }
         }
 
-        // IP তে সংযোগ আছে কি না দেখা
+        // IP তে কোন কোন পোর্ট খোলা আছে দেখা
         @JavascriptInterface
         fun ping(ip: String) {
             Thread {
-                var ok = false; var info = ""
-                for (p in intArrayOf(631, 9100, 80, 443)) {
+                val open = ArrayList<Int>()
+                for (p in intArrayOf(631, 80, 443, 9100, 515, 8000, 8080)) {
                     try {
-                        Socket().use { it.connect(InetSocketAddress(ip, p), 2500) }
-                        ok = true; info = "port $p"; break
+                        Socket().use { it.connect(InetSocketAddress(ip, p), 1500) }
+                        open.add(p)
                     } catch (e: Exception) { }
                 }
-                js("window.onPing($ok,${JSONObject.quote(info)})")
+                js("window.onPing(${open.isNotEmpty()},${JSONObject.quote(open.joinToString(","))})")
             }.start()
         }
 
-        // IPP দিয়ে সরাসরি প্রিন্টারে পাঠানো (JPEG)
+        // IPP দিয়ে সরাসরি প্রিন্টারে পাঠানো (JPEG), কয়েকটা পোর্টে চেষ্টা করে
         @JavascriptInterface
         fun sendIpp(ip: String, b64: String, copies: Int) {
             Thread {
                 val data = Base64.decode(b64, Base64.DEFAULT)
-                var ok = false; var msg = "সংযোগ হয়নি"
-                for (path in arrayOf("/ipp/print", "/ipp", "/ipp/printer")) {
-                    try {
-                        val body = ippBody("ipp://$ip:631$path", data, copies)
-                        val c = URL("http://$ip:631$path").openConnection() as HttpURLConnection
-                        c.requestMethod = "POST"; c.doOutput = true
-                        c.connectTimeout = 5000; c.readTimeout = 25000
-                        c.setRequestProperty("Content-Type", "application/ipp")
-                        c.outputStream.use { it.write(body) }
-                        val resp = c.inputStream.use { it.readBytes() }
-                        if (resp.size > 3) {
-                            val code = ((resp[2].toInt() and 255) shl 8) or (resp[3].toInt() and 255)
-                            if (code < 0x100) { ok = true; break } else msg = "প্রিন্টারের উত্তর: 0x" + Integer.toHexString(code)
+                var ok = false
+                var msg = "প্রিন্টারে IPP পোর্ট (631/80/8000/8080) বন্ধ আছে। প্রিন্টারের সেটিংসে IPP প্রিন্ট চালু আছে কি না দেখুন"
+                outer@ for (port in intArrayOf(631, 80, 8000, 8080)) {
+                    for (path in arrayOf("/ipp/print", "/ipp", "/ipp/printer")) {
+                        try {
+                            val body = ippBody("ipp://$ip:$port$path", data, copies)
+                            val c = URL("http://$ip:$port$path").openConnection() as HttpURLConnection
+                            c.requestMethod = "POST"; c.doOutput = true
+                            c.connectTimeout = 4000; c.readTimeout = 25000
+                            c.setRequestProperty("Content-Type", "application/ipp")
+                            c.outputStream.use { it.write(body) }
+                            val resp = c.inputStream.use { it.readBytes() }
+                            if (resp.size > 3) {
+                                val code = ((resp[2].toInt() and 255) shl 8) or (resp[3].toInt() and 255)
+                                if (code < 0x100) { ok = true; break@outer }
+                                msg = "প্রিন্টারের উত্তর: 0x" + Integer.toHexString(code)
+                            }
+                        } catch (e: java.net.ConnectException) {
+                            continue@outer
+                        } catch (e: java.net.SocketTimeoutException) {
+                            continue@outer
+                        } catch (e: Exception) {
+                            msg = "পোর্ট $port এ IPP পাওয়া যায়নি"
                         }
-                    } catch (e: Exception) { msg = e.message ?: msg }
+                    }
                 }
                 js("window.onIpp($ok,${JSONObject.quote(msg)})")
             }.start()
