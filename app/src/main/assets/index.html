@@ -64,7 +64,7 @@ input[type=color]{width:44px;height:34px;border:1px solid var(--line);border-rad
 .thumb{width:84px;height:119px;background:#fff;border-radius:3px;box-shadow:0 3px 10px #0003;position:relative;overflow:hidden;flex:none}
 .thumb .pg{width:794px;height:1122px;transform:scale(.1058);transform-origin:top left;position:absolute;left:0;top:0}
 .step{display:flex;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;margin-bottom:10px}
-.step b{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent2);color:var(--accent);flex:none;font-size:13px}
+.step>b{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--accent2);color:var(--accent);flex:none;font-size:13px}
 .step p{margin:2px 0 0;font-size:13px;color:var(--mute);line-height:1.5}
 details{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px}
 details summary{cursor:pointer;font-weight:600}
@@ -104,7 +104,7 @@ button.pri{background:linear-gradient(135deg,#5b4bdb,#8a4bdb);border:0;color:#ff
 #addPrinter{border:2px dashed var(--accent);color:var(--accent);background:var(--accent2);font-weight:600;padding:13px}
 .sf .pri{background:linear-gradient(135deg,#ff8a3d,#ff5e7e)}
 .dt{background:linear-gradient(135deg,#5b4bdb,#a24bdb);color:#fff;border:0}
-.step b{background:linear-gradient(135deg,#5b4bdb,#a24bdb);color:#fff}
+.step>b{background:linear-gradient(135deg,#5b4bdb,#a24bdb);color:#fff}
 .page{display:none}.page.cur{display:block}
 .pager{display:flex;align-items:center;gap:6px;padding:7px 10px;background:var(--surface);border-bottom:1px solid var(--line);overflow-x:auto}
 .pager button{padding:6px 9px;font-size:13px;white-space:nowrap;flex:none}
@@ -617,7 +617,7 @@ $('tBill').onclick=function(){
 function snap(p){var c=p.cloneNode(true);c.querySelectorAll('.mv,.rs,.guide,.empty').forEach(function(n){n.remove()});c.querySelectorAll('.sel').forEach(function(n){n.classList.remove('sel')});c.classList.remove('grid','guides','cur');return c}
 /* ---- printers ---- */
 var printers=[],selIp='';
-try{printers=JSON.parse(localStorage.getItem('prn')||'[]');selIp=localStorage.getItem('prnSel')||''}catch(e){}
+try{printers=JSON.parse(localStorage.getItem('prn')||'[]');selIp=localStorage.getItem('prnSel')||'';if(selIp===''&&window.AndroidPrint&&typeof window.AndroidPrint.shareImages==='function'&&localStorage.getItem('prnSel')===null)selIp='__canon'}catch(e){}
 function savePr(){try{localStorage.setItem('prn',JSON.stringify(printers));localStorage.setItem('prnSel',selIp)}catch(e){}}
 function stat(t){$('pstat').textContent=t||''}
 function renderPr(){
@@ -631,10 +631,11 @@ function renderPr(){
   if(ok!==undefined){var c=document.createElement('span');c.className='chip'+(ok?'':' w');c.textContent=ok?'সংযুক্ত':'যাচাই হয়নি';d.appendChild(c)}
   if(selIp===ip){var t=document.createElement('span');t.className='tick';t.textContent='✔';d.appendChild(t)}
   if(del){var x=document.createElement('button');x.className='x';x.textContent='✕';x.onclick=function(e){e.stopPropagation();printers=printers.filter(function(p){return p.ip!==ip});if(selIp===ip)selIp='';savePr();renderPr()};d.appendChild(x)}
-  d.onclick=function(){selIp=ip;savePr();renderPr();stat('')};
+  d.onclick=function(){selIp=ip;savePr();renderPr();stat(ip==='__canon'?'Canon অ্যাপের প্রিভিউতে কাগজের সাইজ A4 বেছে নিন ("LTR" লেখায় চাপুন)।':'')};
   box.appendChild(d);
  }
- printers.forEach(function(p){item(p.ip,p.name,p.ip,true,p.ok,'🖨')});
+ if(window.AndroidPrint&&typeof window.AndroidPrint.shareImages==='function')item('__canon','Canon PRINT Business অ্যাপ','এক ট্যাপে প্রিভিউ খুলবে, সেখানে Print চাপুন',false,undefined,'🖨');
+ printers.forEach(function(p){item(p.ip,p.name,p.ports?p.ip+' · খোলা পোর্ট: '+p.ports:p.ip,true,p.ok,'🖨')});
  item('','ডিভাইসের প্রিন্ট উইন্ডো','ফোনের নিজের প্রিন্টার তালিকা',false,undefined,'📱');
 }
 renderPr();
@@ -649,9 +650,9 @@ $('dOk').onclick=function(){
  var ip=$('ipIn').value.trim();$('dlg').hidden=true;
  if(printers.some(function(p){return p.ip===ip})){selIp=ip;savePr();renderPr();stat('এই প্রিন্টার আগেই যোগ করা আছে।');return}
  stat('সংযোগ দেখা হচ্ছে…');
- function done(ok){
+ function done(ok,info){
   if(!ok&&!confirm(ip+' এ সংযোগ নিশ্চিত করা যায়নি। তবুও যোগ করবেন?')){stat('');return}
-  printers.push({ip:ip,name:'প্রিন্টার '+ip,ok:!!ok});selIp=ip;savePr();renderPr();
+  printers.push({ip:ip,name:'প্রিন্টার '+ip,ok:!!ok,ports:info||''});selIp=ip;savePr();renderPr();
   stat(ok?'প্রিন্টার যোগ হয়েছে ✔ এখন প্রিন্ট করুন।':'প্রিন্টার যোগ হয়েছে, তবে সংযোগ যাচাই হয়নি।');
  }
  if(window.AndroidPrint&&typeof window.AndroidPrint.ping==='function'){pingCb=done;window.AndroidPrint.ping(ip);return}
@@ -687,7 +688,14 @@ function sysPrint(){
  if(typeof window.print!=='function'){openEl('sheet');stat('এই ব্রাউজারে প্রিন্ট উইন্ডো খোলে না। ছবি সেভ বা শেয়ার করে প্রিন্ট করুন।');return}
  setTimeout(function(){try{window.print()}catch(e){openEl('sheet');stat('প্রিন্ট উইন্ডো খোলা যায়নি। ছবি সেভ বা শেয়ার করে প্রিন্ট করুন।')}},320);
 }
+function blobB64(b){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result).split(',')[1])};r.onerror=rej;r.readAsDataURL(b)})}
+function imgsB64(){return Promise.all(pages.map(function(p){return toJpeg(p).then(blobB64)}))}
+function canonPrint(){
+ clearSel();var btn=$('doPrint');btn.disabled=true;stat('পেজ তৈরি হচ্ছে…');
+ imgsB64().then(function(l){btn.disabled=false;stat('Canon অ্যাপ খুলছে…');window.AndroidPrint.shareImages(JSON.stringify(l),'jp.co.canon.oip.android.opal')}).catch(function(){btn.disabled=false;stat('ছবি তৈরি করা যায়নি।')});
+}
 function smartPrint(){
+ if(selIp==='__canon'&&native('shareImages')){canonPrint();return}
  if(!selIp){sysPrint();return}
  var btn=$('doPrint');btn.disabled=true;clearSel();
  var cp=Math.max(1,Math.min(99,parseInt($('copies').value)||1)),nat=native('sendIpp');
@@ -698,6 +706,7 @@ function smartPrint(){
 }
 function saveFile(f){var a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.appendChild(a);a.click();a.remove()}
 function viaFile(share){
+ if(native('shareImages')){stat('ছবি তৈরি হচ্ছে…');clearSel();imgsB64().then(function(l){stat('');window.AndroidPrint.shareImages(JSON.stringify(l),share?'':'save')}).catch(function(){stat('ছবি তৈরি করা যায়নি।')});return}
  stat('ছবি তৈরি হচ্ছে…');clearSel();
  Promise.all(pages.map(function(p,i){return toJpeg(p).then(function(b){return new File([b],'a4-page-'+(i+1)+'.jpg',{type:'image/jpeg'})})})).then(function(fs){
   if(share&&navigator.canShare&&navigator.canShare({files:fs}))return navigator.share({files:fs,title:'A4 পেজ'}).then(function(){stat('')});
