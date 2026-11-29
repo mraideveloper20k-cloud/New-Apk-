@@ -298,6 +298,11 @@ button.pri{background:linear-gradient(135deg,#5b4bdb,#8a4bdb);border:0;color:#ff
    <div><b id="pvT"></b><p class="note" id="pvN"></p></div></div>
   <div class="step"><b>১</b><div><b>প্রিন্টার</b><p>যোগ করা প্রিন্টার বেছে নিন। না থাকলে নিচের বাটনে চেপে IP Address দিন।</p></div></div>
   <div id="plist"></div>
+  <div id="rawBox" hidden>
+   <label class="f">পাঠানোর পদ্ধতি <select id="fmtSel"><option value="pcl">PCL (লেজার, সাদা-কালো)</option><option value="pdf">PDF সরাসরি</option><option value="jpg">JPEG সরাসরি</option><option value="ipp">IPP (পোর্ট ৬৩১)</option></select></label>
+   <button id="testPrint" style="width:100%;margin-bottom:6px">🧪 টেস্ট প্রিন্ট (ছোট পেজ)</button>
+   <p class="note">ছাপা না হলে বা উল্টোপাল্টা লেখা এলে অন্য পদ্ধতি বেছে আবার টেস্ট করুন।</p>
+  </div>
   <button id="addPrinter" style="width:100%;margin:2px 0 10px">＋ প্রিন্টার যোগ করুন</button>
   <label class="f">কপি (IP প্রিন্টারে সরাসরি পাঠালে) <input type="number" id="copies" min="1" max="99" value="1" style="width:76px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)"></label>
   <p class="note" id="pstat"></p>
@@ -617,7 +622,7 @@ $('tBill').onclick=function(){
 function snap(p){var c=p.cloneNode(true);c.querySelectorAll('.mv,.rs,.guide,.empty').forEach(function(n){n.remove()});c.querySelectorAll('.sel').forEach(function(n){n.classList.remove('sel')});c.classList.remove('grid','guides','cur');return c}
 /* ---- printers ---- */
 var printers=[],selIp='';
-try{printers=JSON.parse(localStorage.getItem('prn')||'[]');selIp=localStorage.getItem('prnSel')||'';if(selIp===''&&window.AndroidPrint&&typeof window.AndroidPrint.shareImages==='function'&&localStorage.getItem('prnSel')===null)selIp='__canon'}catch(e){}
+try{printers=JSON.parse(localStorage.getItem('prn')||'[]');selIp=localStorage.getItem('prnSel')||''}catch(e){}
 function savePr(){try{localStorage.setItem('prn',JSON.stringify(printers));localStorage.setItem('prnSel',selIp)}catch(e){}}
 function stat(t){$('pstat').textContent=t||''}
 function renderPr(){
@@ -637,6 +642,8 @@ function renderPr(){
  if(window.AndroidPrint&&typeof window.AndroidPrint.shareImages==='function')item('__canon','Canon PRINT Business অ্যাপ','এক ট্যাপে প্রিভিউ খুলবে, সেখানে Print চাপুন',false,undefined,'🖨');
  printers.forEach(function(p){item(p.ip,p.name,p.ports?p.ip+' · খোলা পোর্ট: '+p.ports:p.ip,true,p.ok,'🖨')});
  item('','ডিভাইসের প্রিন্ট উইন্ডো','ফোনের নিজের প্রিন্টার তালিকা',false,undefined,'📱');
+ var cp=printers.filter(function(p){return p.ip===selIp})[0];
+ $('rawBox').hidden=!(cp&&native('sendRaw'));if(cp)$('fmtSel').value=cp.fmt||'pcl';
 }
 renderPr();
 var okRe=/^(\d{1,3}(\.\d{1,3}){3}|[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?)+)$/;
@@ -650,9 +657,9 @@ $('dOk').onclick=function(){
  var ip=$('ipIn').value.trim();$('dlg').hidden=true;
  if(printers.some(function(p){return p.ip===ip})){selIp=ip;savePr();renderPr();stat('এই প্রিন্টার আগেই যোগ করা আছে।');return}
  stat('সংযোগ দেখা হচ্ছে…');
- function done(ok,info){
+ function done(ok,info){var fm=/(^|,)631(,|$)/.test(info||'')?'ipp':'pcl';
   if(!ok&&!confirm(ip+' এ সংযোগ নিশ্চিত করা যায়নি। তবুও যোগ করবেন?')){stat('');return}
-  printers.push({ip:ip,name:'প্রিন্টার '+ip,ok:!!ok,ports:info||''});selIp=ip;savePr();renderPr();
+  printers.push({ip:ip,name:'প্রিন্টার '+ip,ok:!!ok,ports:info||'',fmt:fm});selIp=ip;savePr();renderPr();
   stat(ok?'প্রিন্টার যোগ হয়েছে ✔ এখন প্রিন্ট করুন।':'প্রিন্টার যোগ হয়েছে, তবে সংযোগ যাচাই হয়নি।');
  }
  if(window.AndroidPrint&&typeof window.AndroidPrint.ping==='function'){pingCb=done;window.AndroidPrint.ping(ip);return}
@@ -677,6 +684,8 @@ function ippBlob(uri,data,cp){
 }
 window.onIpp=function(ok,msg){if(ippCb){var f=ippCb;ippCb=null;f(ok,msg)}};
 function sendJpeg(blob,cp){
+ var pr=printers.filter(function(p){return p.ip===selIp})[0],fmt=(pr&&pr.fmt)||'pcl';
+ if(native('sendRaw')&&fmt!=='ipp')return new Promise(function(res){var r=new FileReader();r.onload=function(){ippCb=function(ok,msg){res({ok:ok,msg:msg})};window.AndroidPrint.sendRaw(selIp,String(r.result).split(',')[1],fmt,cp,sizeKey,land)};r.readAsDataURL(blob)});
  if(native('sendIpp'))return new Promise(function(res){var r=new FileReader();r.onload=function(){ippCb=function(ok,msg){res({ok:ok,msg:msg})};window.AndroidPrint.sendIpp(selIp,String(r.result).split(',')[1],cp)};r.readAsDataURL(blob)});
  var ac=new AbortController(),tm=setTimeout(function(){ac.abort()},8000);
  return fetch('http://'+selIp+':631/ipp/print',{method:'POST',headers:{'Content-Type':'application/ipp'},body:ippBlob('ipp://'+selIp+':631/ipp/print',blob,cp),signal:ac.signal})
@@ -688,6 +697,15 @@ function sysPrint(){
  if(typeof window.print!=='function'){openEl('sheet');stat('এই ব্রাউজারে প্রিন্ট উইন্ডো খোলে না। ছবি সেভ বা শেয়ার করে প্রিন্ট করুন।');return}
  setTimeout(function(){try{window.print()}catch(e){openEl('sheet');stat('প্রিন্ট উইন্ডো খোলা যায়নি। ছবি সেভ বা শেয়ার করে প্রিন্ট করুন।')}},320);
 }
+$('fmtSel').onchange=function(){var v=this.value;printers.forEach(function(p){if(p.ip===selIp)p.fmt=v});savePr()};
+$('testPrint').onclick=function(){
+ if(!selIp)return;stat('টেস্ট পেজ তৈরি হচ্ছে…');
+ var cv=document.createElement('canvas');cv.width=Math.round(W*2.0831);cv.height=Math.round(H*2.0831);var g=cv.getContext('2d');
+ g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.strokeStyle='#000';g.lineWidth=6;g.strokeRect(60,60,cv.width-120,cv.height-120);
+ g.fillStyle='#000';g.textAlign='center';g.font='bold 140px sans-serif';g.fillText('A4 Print',cv.width/2,cv.height/2-60);
+ g.font='70px sans-serif';g.fillText('Test page - '+$('fmtSel').value.toUpperCase(),cv.width/2,cv.height/2+60);g.fillText(selIp,cv.width/2,cv.height/2+160);
+ cv.toBlob(function(b){sendJpeg(b,1).then(function(r){stat(r.ok?'টেস্ট পেজ পাঠানো হয়েছে ✔ ছাপা হলো কি না দেখুন':((r.msg||'পাঠানো যায়নি')))})},'image/jpeg',.92);
+};
 function blobB64(b){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result).split(',')[1])};r.onerror=rej;r.readAsDataURL(b)})}
 function imgsB64(){return Promise.all(pages.map(function(p){return toJpeg(p).then(blobB64)}))}
 function canonPrint(){
@@ -702,7 +720,7 @@ function smartPrint(){
  function fail(m){btn.disabled=false;if(nat)stat((m||'পাঠানো যায়নি')+'। প্রিন্টারটি ছবি/IPP নাও নিতে পারে। "সিস্টেম প্রিন্ট" বা "শেয়ার" চেষ্টা করুন।');else{stat('সরাসরি পাঠানো যায়নি, ডিভাইসের প্রিন্ট উইন্ডো খুলছে…');setTimeout(sysPrint,1200)}}
  var chain=Promise.resolve();
  pages.forEach(function(p,i){chain=chain.then(function(){stat('পেজ '+bn(i+1)+'/'+bn(pages.length)+' পাঠানো হচ্ছে…');return toJpeg(p).then(function(b){return sendJpeg(b,cp)}).then(function(r){if(!r.ok)throw new Error(r.msg||'')})})});
- chain.then(function(){btn.disabled=false;stat('প্রিন্টারে পাঠানো হয়েছে ✔')}).catch(function(e){fail(e&&e.message)});
+ chain.then(function(){btn.disabled=false;stat('প্রিন্টারে পাঠানো হয়েছে ✔ (ছাপা না হলে "পাঠানোর পদ্ধতি" বদলে টেস্ট করুন)')}).catch(function(e){fail(e&&e.message)});
 }
 function saveFile(f){var a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.appendChild(a);a.click();a.remove()}
 function viaFile(share){
