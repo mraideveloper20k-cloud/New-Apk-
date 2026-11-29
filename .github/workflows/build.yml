@@ -14,13 +14,40 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Add app icon
+      - name: Prepare icon and auto-print service
         run: |
-          mkdir -p app/src/main/res/mipmap-xxxhdpi
+          mkdir -p app/src/main/res/mipmap-xxxhdpi app/src/main/res/xml app/src/main/res/values
           cp ic_launcher.png app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
-          sed -i 's|<application|<application android:icon="@mipmap/ic_launcher"|' app/src/main/AndroidManifest.xml
+          cat > app/src/main/res/xml/accessibility_config.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="150"
+              android:packageNames="jp.co.canon.oip.android.opal"
+              android:description="@string/a11y_desc" />
+          XML
+          cat > app/src/main/res/values/strings.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="a11y_desc">Canon PRINT Business অ্যাপের প্রিভিউ স্ক্রিনে Print বাটন নিজে চাপে। অন্য কোনো অ্যাপ বা তথ্য পড়ে না।</string>
+          </resources>
+          XML
+          python3 - <<'PY'
+          p = 'app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          s = s.replace('<application', '<application android:icon="@mipmap/ic_launcher"', 1)
+          svc = '''<service android:name=".PrintClickService" android:exported="false" android:label="A4 প্রিন্ট অটো-প্রিন্ট" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                  <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+                  <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_config" />
+              </service>
+          </application>'''
+          s = s.replace('</application>', svc, 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: A4Print-APK
-          path: app/build/outputs/apk/debug/app-debug.apk 
+          path: app/build/outputs/apk/debug/app-debug.apk
