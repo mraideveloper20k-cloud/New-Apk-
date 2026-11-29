@@ -298,6 +298,12 @@ button.pri{background:linear-gradient(135deg,#5b4bdb,#8a4bdb);border:0;color:#ff
    <div><b id="pvT"></b><p class="note" id="pvN"></p></div></div>
   <div class="step"><b>১</b><div><b>প্রিন্টার</b><p>যোগ করা প্রিন্টার বেছে নিন। না থাকলে নিচের বাটনে চেপে IP Address দিন।</p></div></div>
   <div id="plist"></div>
+  <div id="autoBox" hidden>
+   <p class="note" id="autoSt" style="font-weight:600;color:var(--ink)"></p>
+   <button id="autoOn" class="pri" style="width:100%;margin-bottom:6px">⚙️ অটো-প্রিন্ট চালু করুন</button>
+   <div id="autoHelp"><p class="note">Accessibility সেটিংসে "A4 প্রিন্ট অটো-প্রিন্ট" খুঁজে চালু করুন। বাটন ধূসর থাকলে নিচের "অ্যাপের তথ্য" খুলে ⋮ মেনু থেকে <b>"Allow restricted settings"</b> দিন, তারপর আবার চালু করুন।</p>
+   <button id="autoInfo" style="width:100%;margin-bottom:8px">ℹ️ অ্যাপের তথ্য খুলুন</button></div>
+  </div>
   <div id="rawBox" hidden>
    <label class="f">পাঠানোর পদ্ধতি <select id="fmtSel"><option value="pcl">PCL (লেজার, সাদা-কালো)</option><option value="pdf">PDF সরাসরি</option><option value="jpg">JPEG সরাসরি</option><option value="ipp">IPP (পোর্ট ৬৩১)</option></select></label>
    <button id="testPrint" style="width:100%;margin-bottom:6px">🧪 টেস্ট প্রিন্ট (ছোট পেজ)</button>
@@ -622,7 +628,7 @@ $('tBill').onclick=function(){
 function snap(p){var c=p.cloneNode(true);c.querySelectorAll('.mv,.rs,.guide,.empty').forEach(function(n){n.remove()});c.querySelectorAll('.sel').forEach(function(n){n.classList.remove('sel')});c.classList.remove('grid','guides','cur');return c}
 /* ---- printers ---- */
 var printers=[],selIp='';
-try{printers=JSON.parse(localStorage.getItem('prn')||'[]');selIp=localStorage.getItem('prnSel')||''}catch(e){}
+try{printers=JSON.parse(localStorage.getItem('prn')||'[]');selIp=localStorage.getItem('prnSel')||'';if(selIp===''&&window.AndroidPrint&&typeof window.AndroidPrint.shareImages==='function'&&localStorage.getItem('prnSel')===null)selIp='__canon'}catch(e){}
 function savePr(){try{localStorage.setItem('prn',JSON.stringify(printers));localStorage.setItem('prnSel',selIp)}catch(e){}}
 function stat(t){$('pstat').textContent=t||''}
 function renderPr(){
@@ -644,6 +650,7 @@ function renderPr(){
  item('','ডিভাইসের প্রিন্ট উইন্ডো','ফোনের নিজের প্রিন্টার তালিকা',false,undefined,'📱');
  var cp=printers.filter(function(p){return p.ip===selIp})[0];
  $('rawBox').hidden=!(cp&&native('sendRaw'));if(cp)$('fmtSel').value=cp.fmt||'pcl';
+ updateAuto();
 }
 renderPr();
 var okRe=/^(\d{1,3}(\.\d{1,3}){3}|[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?)+)$/;
@@ -697,6 +704,14 @@ function sysPrint(){
  if(typeof window.print!=='function'){openEl('sheet');stat('এই ব্রাউজারে প্রিন্ট উইন্ডো খোলে না। ছবি সেভ বা শেয়ার করে প্রিন্ট করুন।');return}
  setTimeout(function(){try{window.print()}catch(e){openEl('sheet');stat('প্রিন্ট উইন্ডো খোলা যায়নি। ছবি সেভ বা শেয়ার করে প্রিন্ট করুন।')}},320);
 }
+function updateAuto(){
+ var show=selIp==='__canon'&&native('autoState');$('autoBox').hidden=!show;if(!show)return;
+ var on=false;try{on=!!window.AndroidPrint.autoState()}catch(e){}
+ $('autoSt').textContent=on?'অটো-প্রিন্ট: চালু ✔ (Canon অ্যাপে Print নিজে চাপবে)':'অটো-প্রিন্ট: বন্ধ (Canon অ্যাপে নিজে Print চাপতে হবে)';
+ $('autoOn').hidden=on;$('autoHelp').hidden=on;
+}
+document.addEventListener('visibilitychange',function(){if(!document.hidden)updateAuto()});window.addEventListener('focus',updateAuto);
+$('autoOn').onclick=function(){window.AndroidPrint.openAccessibility()};$('autoInfo').onclick=function(){window.AndroidPrint.openAppInfo()};
 $('fmtSel').onchange=function(){var v=this.value;printers.forEach(function(p){if(p.ip===selIp)p.fmt=v});savePr()};
 $('testPrint').onclick=function(){
  if(!selIp)return;stat('টেস্ট পেজ তৈরি হচ্ছে…');
